@@ -7,12 +7,18 @@ interface ProtectedRouteProps {
   permitirApenasAdmin?: boolean
   permitirGestor?: boolean
   permitirAuxiliarAdm?: boolean
+  // Balanceiro: por padrão tem acesso apenas aos módulos de operação
+  // (/lancamentos, /dashboard, /ordens, /estoque). Rotas com dado sensível
+  // (folha, férias, exames, painel de custos, relatórios) precisam negar
+  // explicitamente passando permitirBalanceiro={false}.
+  permitirBalanceiro?: boolean
 }
 
 export function ProtectedRoute({
   permitirApenasAdmin = false,
   permitirGestor = false,
   permitirAuxiliarAdm = false,
+  permitirBalanceiro = true,
 }: ProtectedRouteProps) {
   const { user, loading: authLoading } = useAuth()
   const { isBalanceiro, isGestor, isAuxiliarAdm, loadingUsuario } = useUsuario()
@@ -54,6 +60,13 @@ export function ProtectedRoute({
   // (a raiz é uma tela pura de redirecionamento por perfil e mandaria de volta
   // para cá, criando um loop infinito).
   if (permitirApenasAdmin && isBalanceiro) {
+    return <Navigate to="/dashboard" replace />
+  }
+
+  // Balanceiro: bloqueia rotas de dado sensível (folha, férias, exames, painel
+  // de custos, relatórios) mesmo quando digitadas direto na barra de endereço.
+  // Regra explícita: a ausência do item no menu não é bloqueio.
+  if (isBalanceiro && !permitirBalanceiro) {
     return <Navigate to="/dashboard" replace />
   }
   return <Outlet />

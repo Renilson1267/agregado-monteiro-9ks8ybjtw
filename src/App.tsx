@@ -97,13 +97,15 @@ const App = () => (
                     {/* Rota Raiz: redireciona conforme o perfil (Balanceiro -> /dashboard, Admin/Gestor/AuxiliarAdm -> /painel) */}
                     <Route path="/" element={<RotaRaizRedirect />} />
 
-                    {/* Painel Gerencial e Relatórios: liberados para Auxiliar Adm, Gestor e Admin */}
+                    {/* Painel Gerencial e Relatórios: liberados para Auxiliar Adm, Gestor e Admin.
+                        Balanceiro NÃO acessa: o painel expõe custo de insumo e custo/m³ da unidade. */}
                     <Route
                       element={
                         <ProtectedRoute
                           permitirApenasAdmin={false}
                           permitirGestor={true}
                           permitirAuxiliarAdm={true}
+                          permitirBalanceiro={false}
                         />
                       }
                     >
@@ -131,13 +133,15 @@ const App = () => (
                       <Route path="/estoque/acoes" element={<Estoque />} />
                     </Route>
 
-                    {/* Folha, Exames e Férias: liberados para Auxiliar Adm e Admin (bloqueados para Gestor e Balanceiro) */}
+                    {/* Folha, Exames e Férias: liberados para Auxiliar Adm e Admin.
+                        Balanceiro e Gestor BLOQUEADOS — dado de salário, CPF e ASO. */}
                     <Route
                       element={
                         <ProtectedRoute
                           permitirApenasAdmin={false}
                           permitirGestor={false}
                           permitirAuxiliarAdm={true}
+                          permitirBalanceiro={false}
                         />
                       }
                     >

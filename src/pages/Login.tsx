@@ -207,11 +207,6 @@ export default function Login() {
     }
   }
 
-  const preencherPadrao = () => {
-    setEmail("gcmixsje@gmail.com")
-    setPassword("Skip@Pass123")
-  }
-
   return (
     <div className="min-h-screen w-full flex items-center justify-center bg-gradient-to-br from-background via-card to-background p-4 relative overflow-hidden">
       {/* Background Decorativo */}
@@ -383,25 +378,12 @@ export default function Login() {
               </Button>
             )}
 
-            {/* Dica para primeiro acesso padrão com o seed */}
+            {/* Aviso de segurança: nenhuma credencial, nem de teste, aparece na tela */}
             {!modoPrimeiroAcesso && (
-              <div className="w-full p-2.5 rounded-lg bg-muted/40 border border-border/40 text-center">
-                <p className="text-[11px] text-muted-foreground">
-                  Acesso padrão de administrador inicial:
-                </p>
-                <div className="flex items-center justify-center gap-2 mt-1">
-                  <span className="text-[11px] font-mono text-foreground font-semibold">
-                    gcmixsje@gmail.com
-                  </span>
-                  <button
-                    type="button"
-                    onClick={preencherPadrao}
-                    className="text-[11px] text-primary hover:underline font-bold"
-                  >
-                    (Preencher)
-                  </button>
-                </div>
-              </div>
+              <p className="text-[11px] text-muted-foreground text-center">
+                Esqueceu a senha? Use "Esqueci minha senha" ou fale com o
+                administrador.
+              </p>
             )}
           </CardFooter>
         </form>
