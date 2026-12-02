@@ -1,6 +1,6 @@
 // Service Worker simples e seguro para o PWA GC MIX Concreto Usinado
-// Versão do cache: alterar para invalidar cache estático (build v163 - 0.0.459)
-const CACHE_NAME = "gcmix-pwa-v163"
+// Versão do cache: alterar para invalidar cache estático (build v164 - 0.0.460)
+const CACHE_NAME = "gcmix-pwa-v164"
 // Recursos estáticos básicos essenciais para abrir o shell do app offline
 const PRECACHE_ASSETS = [
   "/",

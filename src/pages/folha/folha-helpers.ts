@@ -334,14 +334,16 @@ export function processarLinhaFolha(
   // Férias é componente PRÓPRIO do líquido
   const ferias = Number(linha.ferias || 0)
 
-  // 13º Salário: Terceiros NUNCA recebem 13º
+  // 13º Salário: TERCEIROS ENTRAM no 13º (0.0.460 — pedido do usuário: Raimundo
+  // na folha do 13º na 1ª e 2ª parcelas). A exclusão anterior de terceiros aqui
+  // foi removida; o cálculo segue a mecânica padrão (avos pela admissão).
   // Novembro = 1ª Parcela (50% do bruto proporcional por avos, sem descontos)
   // Dezembro = 2ª Parcela líquida (bruto proporcional - 1ª parcela - INSS - IRRF regra anual)
   // Outros meses = 0
   let decimoEfetivo = 0
   let decimoCalculadoObj: LinhaFolhaProcessada["decimoCalculadoObj"] = undefined
 
-  if (!isTerceiro && (mes === 11 || mes === 12) && bruto > 0) {
+  if ((mes === 11 || mes === 12) && bruto > 0) {
     const mesesAvos = calcularMesesProporcionais13(dataAdmissao, ano)
     const calc13 = calcularLinhaDecimoTerceiro(bruto, mesesAvos, tabelaOficial)
     decimoCalculadoObj = {

@@ -284,7 +284,7 @@ export const AbaDecimoTerceiro: React.FC<AbaDecimoTerceiroProps> = ({
               </div>
               <CardDescription className="text-xs mt-1">
                 1ª Parcela (50% adiantamento até 30/11 sem descontos) e 2ª
-                Parcela (em 20/12 com INSS e IRRF na regra anual). Sem
+                Parcela (em 20/12 com INSS e IRRF na regra anual). Inclui
                 terceiros.
               </CardDescription>
             </div>

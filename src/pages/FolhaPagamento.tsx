@@ -1091,9 +1091,9 @@ export default function FolhaPagamento() {
   }
 
   const obterLinhasAtivasDecimo = () => {
-    return linhasFiltradasVisual.filter(
-      (l) => l.tipo !== "Terceiro" && !l.inativo && !l.inativoEfetivo,
-    )
+    // 0.0.460: TERCEIROS ENTRAM na folha do 13º (pedido do usuário — Raimundo na
+    // 1ª e 2ª parcelas). Mantém apenas inativos/demitidos fora (regra 0.0.418/0.0.458).
+    return linhasFiltradasVisual.filter((l) => !l.inativo && !l.inativoEfetivo)
   }
 
   const imprimirA4DecimoPrimeiraParcela = () => {
@@ -1372,7 +1372,9 @@ export default function FolhaPagamento() {
             empresaNome={empresaAtiva?.nome || "GC MIX"}
             funcionarios={linhasFiltradasVisual
               .filter(
-                (l) => l.tipo !== "Terceiro" && !l.inativo && !l.inativoEfetivo,
+                // 0.0.460: Terceiros ENTRAM no 13º (pedido do usuário — Raimundo);
+                // seguem fora apenas inativos/demitidos (0.0.418/0.0.458).
+                (l) => !l.inativo && !l.inativoEfetivo,
               )
               .map((l) => ({
                 id: l.id,
