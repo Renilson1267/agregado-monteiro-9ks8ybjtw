@@ -27,6 +27,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { ConcreteiraService } from "@/services/concreteira"
+import { supabase } from "@/lib/supabase/client"
 import { useUsuario } from "@/hooks/use-usuario"
 import type {
   Empresa,
@@ -47,6 +48,7 @@ import {
   ShieldAlert,
   ArrowRight,
   Info,
+  Scale,
 } from "lucide-react"
 import { toast } from "@/hooks/use-toast"
 
@@ -81,7 +83,7 @@ export function AbaAcoesEstoque({
   materiais,
   onAtualizacao,
 }: AbaAcoesEstoqueProps) {
-  const { nomeUsuario } = useUsuario()
+  const { nomeUsuario, isAdministrador } = useUsuario()
 
   // Filtros de busca
   const [dataInicio, setDataInicio] = useState<string>(
@@ -109,6 +111,16 @@ export function AbaAcoesEstoque({
   const [confirmouAlertaPlausibilidade, setConfirmouAlertaPlausibilidade] =
     useState<boolean>(false)
   const [salvando, setSalvando] = useState<boolean>(false)
+
+  // Modal de Ajuste de Saldo (exclusivo Administrador)
+  const [ajusteAberto, setAjusteAberto] = useState<boolean>(false)
+  const [movAjuste, setMovAjuste] = useState<MovimentacaoEstoque | null>(null)
+  const [saldoAtualAjuste, setSaldoAtualAjuste] = useState<number | null>(null)
+  const [carregandoSaldoAjuste, setCarregandoSaldoAjuste] =
+    useState<boolean>(false)
+  const [novoSaldoInput, setNovoSaldoInput] = useState<string>("")
+  const [observacaoAjuste, setObservacaoAjuste] = useState<string>("")
+  const [salvandoAjuste, setSalvandoAjuste] = useState<boolean>(false)
 
   const carregarMovimentacoes = useCallback(async () => {
     if (!empresaAtiva) return
@@ -296,6 +308,156 @@ export function AbaAcoesEstoque({
       })
     } finally {
       setSalvando(false)
+    }
+  }
+
+  // Abrir modal de Ajuste de Saldo (somente Administrador) — busca o saldo atual antes de abrir
+  const handleAbrirAjusteSaldo = async (mov: MovimentacaoEstoque) => {
+    if (!isAdministrador) {
+      toast({
+        title: "Acesso restrito",
+        description: "Somente o Administrador pode ajustar saldos de estoque.",
+        variant: "destructive",
+      })
+      return
+    }
+    if (!empresaAtiva) return
+
+    setMovAjuste(mov)
+    setNovoSaldoInput("")
+    setObservacaoAjuste("")
+    setSaldoAtualAjuste(null)
+    setAjusteAberto(true)
+    setCarregandoSaldoAjuste(true)
+
+    try {
+      if (mov.recipiente_id) {
+        const { data: rec, error: recErr } = await (supabase as any)
+          .from("recipientes_estoque")
+          .select("saldo_atual")
+          .eq("id", mov.recipiente_id)
+          .single()
+        if (recErr) throw recErr
+        setSaldoAtualAjuste(Number(rec?.saldo_atual) || 0)
+      } else {
+        const mats = await ConcreteiraService.getMateriais(empresaAtiva.id)
+        const mat = mats.find((m) => m.id === mov.material_id)
+        setSaldoAtualAjuste(mat?.saldo ?? 0)
+      }
+    } catch (err: any) {
+      console.error("Erro ao buscar saldo atual para ajuste:", err)
+      toast({
+        title: "Erro ao buscar saldo atual",
+        description: err.message || "Falha na conexão com o banco.",
+        variant: "destructive",
+      })
+    } finally {
+      setCarregandoSaldoAjuste(false)
+    }
+  }
+
+  const unidadeAjuste = movAjuste
+    ? materiais.find((m) => m.id === movAjuste.material_id)?.unidade ||
+      movAjuste.material?.unidade ||
+      "kg"
+    : "kg"
+
+  const deltaAjuste = useMemo(() => {
+    if (saldoAtualAjuste == null) return null
+    const novo = Number(novoSaldoInput.replace(",", "."))
+    if (isNaN(novo)) return null
+    return novo - saldoAtualAjuste
+  }, [novoSaldoInput, saldoAtualAjuste])
+
+  const podeSalvarAjuste =
+    isAdministrador &&
+    Boolean(movAjuste) &&
+    saldoAtualAjuste != null &&
+    deltaAjuste != null &&
+    deltaAjuste !== 0 &&
+    observacaoAjuste.trim().length > 0 &&
+    !salvandoAjuste
+
+  // Salvar ajuste: cria movimentação AJUSTE e atualiza o saldo (recipiente ou material)
+  const handleSalvarAjuste = async () => {
+    if (!movAjuste || !empresaAtiva) return
+    if (!isAdministrador) {
+      toast({
+        title: "Acesso restrito",
+        description: "Somente o Administrador pode ajustar saldos de estoque.",
+        variant: "destructive",
+      })
+      return
+    }
+    if (!podeSalvarAjuste || deltaAjuste == null || saldoAtualAjuste == null) {
+      return
+    }
+
+    setSalvandoAjuste(true)
+    try {
+      const delta = deltaAjuste
+      const tipoMov = delta > 0 ? "ENTRADA" : "SAIDA"
+      const quantidadeAbs = Math.abs(delta)
+      const dataHoje = calcularDataHoje()
+      const trilha = `[Ajuste manual de saldo por ${nomeUsuario || "usuário"}]`
+      const textoDigitado = observacaoAjuste.trim()
+      const observacaoFinal = `${trilha} — ${textoDigitado}`
+
+      await (supabase as any).from("movimentacoes_estoque").insert({
+        empresa_id: empresaAtiva.id,
+        material_id: movAjuste.material_id,
+        recipiente_id: movAjuste.recipiente_id || null,
+        recipiente_nome: movAjuste.recipiente_nome || null,
+        tipo: tipoMov,
+        quantidade: quantidadeAbs,
+        data: dataHoje,
+        documento: "AJUSTE-MANUAL",
+        observacao: observacaoFinal,
+      })
+
+      if (movAjuste.recipiente_id) {
+        await ConcreteiraService.atualizarSaldoRecipiente(
+          movAjuste.recipiente_id,
+          delta,
+        )
+      } else {
+        await (supabase as any)
+          .from("movimentacoes_estoque")
+          .insert({
+            empresa_id: empresaAtiva.id,
+            material_id: movAjuste.material_id,
+            tipo: "AJUSTE",
+            quantidade: 0,
+            data: dataHoje,
+            documento: "AJUSTE-SALDO-MATERIAL",
+            observacao: `${trilha} — Conferência do saldo do material (${textoDigitado})`,
+          })
+      }
+
+      await carregarMovimentacoes()
+
+      toast({
+        title: "Saldo ajustado com sucesso!",
+        description: `Novo saldo: ${Number(novoSaldoInput.replace(",", ".")).toLocaleString("pt-BR")} ${unidadeAjuste} (delta ${
+          delta > 0 ? "+" : "−"
+        }${quantidadeAbs.toLocaleString("pt-BR")}).`,
+      })
+
+      setAjusteAberto(false)
+      setMovAjuste(null)
+
+      if (onAtualizacao) {
+        onAtualizacao()
+      }
+    } catch (err: any) {
+      console.error("Erro ao salvar ajuste de saldo:", err)
+      toast({
+        title: "Erro ao ajustar saldo",
+        description: err.message || "Falha ao gravar no banco de dados.",
+        variant: "destructive",
+      })
+    } finally {
+      setSalvandoAjuste(false)
     }
   }
 
@@ -640,15 +802,29 @@ export function AbaAcoesEstoque({
                           {mov.observacao || "—"}
                         </td>
                         <td className="py-2.5 px-3 text-center whitespace-nowrap">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="h-7 px-2.5 text-xs gap-1 border-primary/40 text-primary hover:bg-primary/10"
-                            onClick={() => handleAbrirEdicao(mov)}
-                          >
-                            <Edit3 className="w-3 h-3" />
-                            Corrigir
-                          </Button>
+                          <div className="flex items-center justify-center gap-1.5">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-7 px-2.5 text-xs gap-1 border-primary/40 text-primary hover:bg-primary/10"
+                              onClick={() => handleAbrirEdicao(mov)}
+                            >
+                              <Edit3 className="w-3 h-3" />
+                              Corrigir
+                            </Button>
+                            {isAdministrador && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="h-7 px-2.5 text-xs gap-1 border-amber-500/50 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10"
+                                onClick={() => handleAbrirAjusteSaldo(mov)}
+                                aria-label={`Ajustar saldo de ${mat?.nome || "movimentação"}`}
+                              >
+                                <Scale className="w-3 h-3" />
+                                Ajustar Saldo
+                              </Button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     )
@@ -956,6 +1132,150 @@ export function AbaAcoesEstoque({
             >
               <CheckCircle2 className="w-4 h-4" />
               {salvando ? "Salvando Correção..." : "Salvar Correção"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal / Dialog de Ajuste de Saldo (exclusivo Administrador) */}
+      <Dialog open={ajusteAberto} onOpenChange={setAjusteAberto}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-bold text-foreground">
+              <Scale className="w-5 h-5 text-amber-600" />
+              Ajustar Saldo de Estoque
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Informe o saldo correto atual. O sistema cria uma movimentação de
+              AJUSTE com a diferença e atualiza o saldo do estoque. Registro
+              exclusivo do Administrador.
+            </DialogDescription>
+          </DialogHeader>
+
+          {movAjuste && (
+            <div className="space-y-4 py-2 text-xs">
+              {/* Detalhes do material / recipiente */}
+              <div className="p-3 rounded-lg border border-border/50 bg-muted/20 space-y-1.5 font-mono">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground font-sans">
+                    Material / Insumo:
+                  </span>
+                  <span className="font-bold text-foreground">
+                    {materiais.find((m) => m.id === movAjuste.material_id)
+                      ?.nome ||
+                      movAjuste.material?.nome ||
+                      "—"}
+                  </span>
+                </div>
+                {(movAjuste.recipiente_id || movAjuste.recipiente_nome) && (
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground font-sans">
+                      Recipiente:
+                    </span>
+                    <span className="font-bold text-foreground">
+                      {movAjuste.recipiente_nome || movAjuste.recipiente_id}
+                    </span>
+                  </div>
+                )}
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground font-sans">Data:</span>
+                  <span>
+                    {calcularDataHoje().split("-").reverse().join("/")}
+                  </span>
+                </div>
+                <div className="flex justify-between border-t border-border/40 pt-1">
+                  <span className="text-muted-foreground font-sans font-semibold">
+                    Saldo atual:
+                  </span>
+                  <span className="font-bold text-primary">
+                    {carregandoSaldoAjuste
+                      ? "carregando..."
+                      : saldoAtualAjuste != null
+                        ? `${saldoAtualAjuste.toLocaleString("pt-BR")} ${unidadeAjuste}`
+                        : "—"}
+                  </span>
+                </div>
+              </div>
+
+              {/* Campos do ajuste */}
+              <div className="grid grid-cols-1 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="input-novo-saldo" className="text-xs font-semibold">
+                    Saldo Correto (novo valor absoluto em {unidadeAjuste}) *
+                  </Label>
+                  <Input
+                    id="input-novo-saldo"
+                    type="text"
+                    inputMode="decimal"
+                    value={novoSaldoInput}
+                    onChange={(e) => setNovoSaldoInput(e.target.value)}
+                    placeholder="Ex: 35000 ou 35.000,5"
+                    className="h-9 text-xs font-mono font-bold"
+                    autoFocus
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    Digite o valor final que o saldo deve ter (não a diferença).
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-muted-foreground">
+                    Diferença calculada
+                  </Label>
+                  <div className="h-9 px-3 flex items-center rounded-md border border-border/60 bg-muted/40 font-mono font-bold text-sm">
+                    {deltaAjuste == null ? (
+                      <span className="text-muted-foreground">—</span>
+                    ) : deltaAjuste > 0 ? (
+                      <span className="text-emerald-600 dark:text-emerald-400">
+                        + {deltaAjuste.toLocaleString("pt-BR")} {unidadeAjuste}{" "}
+                        (ENTRADA)
+                      </span>
+                    ) : (
+                      <span className="text-rose-600 dark:text-rose-400">
+                        − {Math.abs(deltaAjuste).toLocaleString("pt-BR")}{" "}
+                        {unidadeAjuste} (SAÍDA)
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="obs-ajuste" className="text-xs font-semibold">
+                    Observação *
+                  </Label>
+                  <Input
+                    id="obs-ajuste"
+                    type="text"
+                    placeholder="Ex: conferência física do silo, correção de nota..."
+                    value={observacaoAjuste}
+                    onChange={(e) => setObservacaoAjuste(e.target.value)}
+                    className="h-8 text-xs"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          <DialogFooter className="pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setAjusteAberto(false)
+                setMovAjuste(null)
+              }}
+              disabled={salvandoAjuste}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              onClick={handleSalvarAjuste}
+              disabled={!podeSalvarAjuste}
+              className="bg-amber-600 text-white hover:bg-amber-700 gap-1.5"
+            >
+              <Scale className="w-4 h-4" />
+              {salvandoAjuste ? "Salvando Ajuste..." : "Salvar Ajuste"}
             </Button>
           </DialogFooter>
         </DialogContent>
