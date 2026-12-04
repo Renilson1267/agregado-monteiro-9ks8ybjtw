@@ -340,9 +340,24 @@ export function AbaAcoesEstoque({
         if (recErr) throw recErr
         setSaldoAtualAjuste(Number(rec?.saldo_atual) || 0)
       } else {
-        const mats = await ConcreteiraService.getMateriais(empresaAtiva.id)
-        const mat = mats.find((m) => m.id === mov.material_id)
-        setSaldoAtualAjuste(mat?.saldo ?? 0)
+        // Saldo do material na empresa = ABERTURA + ENTRADAS − SAÍDAS (o banco
+        // não armazena saldo por material)
+        const { data: movsMat, error: movErr } = await (supabase as any)
+          .from("movimentacoes_estoque")
+          .select("tipo, quantidade")
+          .eq("empresa_id", empresaAtiva.id)
+          .eq("material_id", mov.material_id)
+        if (movErr) throw movErr
+        let saldo = 0
+        for (const m of movsMat || []) {
+          const qtd = Number(m.quantidade) || 0
+          if (m.tipo === "ENTRADA" || m.tipo === "ABERTURA") {
+            saldo += qtd
+          } else if (m.tipo === "SAIDA") {
+            saldo -= qtd
+          }
+        }
+        setSaldoAtualAjuste(saldo)
       }
     } catch (err: any) {
       console.error("Erro ao buscar saldo atual para ajuste:", err)
@@ -378,7 +393,7 @@ export function AbaAcoesEstoque({
     observacaoAjuste.trim().length > 0 &&
     !salvandoAjuste
 
-  // Salvar ajuste: cria movimentação AJUSTE e atualiza o saldo (recipiente ou material)
+  // Salvar ajuste: cria movimentação de ajuste (ENTRADA/SAÍDA) e atualiza o saldo
   const handleSalvarAjuste = async () => {
     if (!movAjuste || !empresaAtiva) return
     if (!isAdministrador) {
@@ -403,35 +418,26 @@ export function AbaAcoesEstoque({
       const textoDigitado = observacaoAjuste.trim()
       const observacaoFinal = `${trilha} — ${textoDigitado}`
 
-      await (supabase as any).from("movimentacoes_estoque").insert({
-        empresa_id: empresaAtiva.id,
-        material_id: movAjuste.material_id,
-        recipiente_id: movAjuste.recipiente_id || null,
-        recipiente_nome: movAjuste.recipiente_nome || null,
-        tipo: tipoMov,
-        quantidade: quantidadeAbs,
-        data: dataHoje,
-        documento: "AJUSTE-MANUAL",
-        observacao: observacaoFinal,
-      })
+      const { error: movErr } = await (supabase as any)
+        .from("movimentacoes_estoque")
+        .insert({
+          empresa_id: empresaAtiva.id,
+          material_id: movAjuste.material_id,
+          recipiente_id: movAjuste.recipiente_id || null,
+          recipiente_nome: movAjuste.recipiente_nome || null,
+          tipo: tipoMov,
+          quantidade: quantidadeAbs,
+          data: dataHoje,
+          documento: "AJUSTE-MANUAL",
+          observacao: observacaoFinal,
+        })
+      if (movErr) throw movErr
 
       if (movAjuste.recipiente_id) {
         await ConcreteiraService.atualizarSaldoRecipiente(
           movAjuste.recipiente_id,
           delta,
         )
-      } else {
-        await (supabase as any)
-          .from("movimentacoes_estoque")
-          .insert({
-            empresa_id: empresaAtiva.id,
-            material_id: movAjuste.material_id,
-            tipo: "AJUSTE",
-            quantidade: 0,
-            data: dataHoje,
-            documento: "AJUSTE-SALDO-MATERIAL",
-            observacao: `${trilha} — Conferência do saldo do material (${textoDigitado})`,
-          })
       }
 
       await carregarMovimentacoes()
@@ -1147,7 +1153,7 @@ export function AbaAcoesEstoque({
             </DialogTitle>
             <DialogDescription className="text-xs">
               Informe o saldo correto atual. O sistema cria uma movimentação de
-              AJUSTE com a diferença e atualiza o saldo do estoque. Registro
+              ajuste com a diferença e atualiza o saldo do estoque. Registro
               exclusivo do Administrador.
             </DialogDescription>
           </DialogHeader>
@@ -1200,7 +1206,10 @@ export function AbaAcoesEstoque({
               {/* Campos do ajuste */}
               <div className="grid grid-cols-1 gap-3">
                 <div className="space-y-1.5">
-                  <Label htmlFor="input-novo-saldo" className="text-xs font-semibold">
+                  <Label
+                    htmlFor="input-novo-saldo"
+                    className="text-xs font-semibold"
+                  >
                     Saldo Correto (novo valor absoluto em {unidadeAjuste}) *
                   </Label>
                   <Input
